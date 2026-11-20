@@ -1,0 +1,21 @@
+# Môi trường ảo & file tạm của Python / VS Code
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.vscode/
+
+# Dữ liệu ảnh train & file cache
+dataset/*
+!dataset/data.yaml
+*.cache
+
+# Lịch sử train trung gian & ảnh xuất ra
+runs/
+snapshots/
+*.jpg
+*.png
+
+# Bỏ qua toàn bộ file model nặng, chỉ giữ lại model đã chốt trong thư mục models/
+*.pt
+!models/best.pt

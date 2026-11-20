@@ -1,0 +1,43 @@
+camera:
+  index: 0
+  width: 1280
+  height: 720
+model:
+  weights: 
+    - models/best.pt
+    - yolov8n-seg.pt
+  conf: 0.45
+  imgsz: 640
+  device: ''
+scale:
+  dict_name: DICT_4X4_50
+  marker_id: 0
+  marker_size_cm: 5.0
+  hold_seconds: 3.0
+measure:
+  refine: grabcut
+  smooth_alpha: 0.7
+classes_filter:
+- cell phone
+- bottle
+- cup
+- book
+- scissors
+- remote
+- mouse
+- ruler
+- pen
+- notebook
+reference_sizes_cm:
+  ruler:
+  - 30.0
+  - 3.0
+  pen:
+  - 14.0
+  - 1.0
+  cell phone:
+  - 15.0
+  - 7.0
+  bottle:
+  - 21.0
+  - 6.5
