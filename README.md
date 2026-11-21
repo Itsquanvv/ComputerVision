@@ -1,118 +1,169 @@
-# Đo kích thước vật thể thời gian thực bằng webcam (Python + YOLOv8 + OpenCV)
+#  Ứng Dụng Đo Kích Thước Vật Thể Thời Gian Thực (YOLOv8 + ArUco)
 
-Ứng dụng nhận diện vật thể (thước kẻ, bút, điện thoại, chai nước...) qua camera laptop và hiển thị
-**chiều dài x chiều rộng (cm)** ngay trên hình.
+Ứng dụng sử dụng thị giác máy tính (Computer Vision) kết hợp mô hình **YOLOv8** và thẻ tham chiếu **ArUco Marker** để nhận diện và đo kích thước thực tế (dài × rộng tính bằng `cm`) của các vật thể qua camera theo thời gian thực.
 
-## Cách hoạt động
+###  Tính năng nổi bật
+* **Chạy song song đa mô hình (Hybrid Detection):** Kết hợp mô hình gốc `yolov8n-seg.pt` (nhận diện điện thoại, chai nước, cốc, sách...) và mô hình tự huấn luyện `models/best.pt` cho các vật thể đặc thù.
+* **Khóa tỉ lệ ArUco thông minh (Scale Lock):** Chỉ cần đưa thẻ ArUco vào khung hình một lần để hệ thống tự động tính tỉ lệ `px/cm` và khóa cố định; sau đó bạn có thể cất thẻ đi để thoải mái đặt vật thể vào đo.
+* **Hiệu chuẩn thủ công (Manual Calibration):** Hỗ trợ đo bằng cách chọn 2 điểm có khoảng cách biết trước nếu không có sẵn thẻ ArUco.
+* **Tối ưu phần cứng đa nền tảng:** Hỗ trợ tăng tốc FPS trên cả card đồ họa rời **NVIDIA (CUDA)** và card tích hợp **Intel Iris Xe / UHD (OpenVINO)**.
 
-1. **Nhận diện**: YOLOv8 (huấn luyện sẵn cho các vật của bạn) cho biết đó là vật gì và nằm ở đâu.
-2. **Tách hình dạng**: dùng mask của YOLOv8-seg (hoặc GrabCut nếu model chỉ có hộp bao), rồi lấy
-   hình chữ nhật xoay nhỏ nhất -> đo đúng cả khi vật nằm nghiêng.
-3. **Đổi pixel -> cm**: camera 2D không tự biết kích thước thật, nên cần **vật chuẩn** có kích thước
-   biết trước: marker ArUco in ra giấy (tự động) hoặc click 2 điểm trên thước kẻ (thủ công).
-4. Nếu chưa có hiệu chuẩn, hiển thị kích thước tham chiếu trong `config.yaml` kèm nhãn `(ref)` (màu cam).
+---
 
-## Cấu trúc
+## 1. Cài đặt môi trường
 
-```
+### Yêu cầu hệ thống
+* **Python 3.11 hoặc 3.12** (trên Windows, nhớ tích chọn **Add python.exe to PATH** khi cài đặt).
+* Webcam tích hợp hoặc camera rời.
+
+### Các bước thiết lập
+1. **Tải mã nguồn về máy:**
+   ```bash
+   git clone https://github.com/Itsquanvv/ComputerVision.git
+   cd ComputerVision
+   ```
+
+2. **Tạo môi trường ảo `.venv`:**
+   ```powershell
+   python -m venv .venv
+   ```
+
+3. **Kích hoạt môi trường ảo:**
+   * **Trên Windows (PowerShell):**
+     ```powershell
+     .venv\Scripts\activate
+     ```
+     > **Lưu ý:** Nếu Windows PowerShell hiện thông báo chặn quyền chạy file script, bạn chạy lệnh sau rồi gõ lại `.venv\Scripts\activate`:
+     > ```powershell
+     > Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+     > ```
+   * **Trên macOS / Linux:**
+     ```bash
+     source .venv/bin/activate
+     ```
+
+4. **Cài đặt các thư viện cần thiết:**
+   ```powershell
+   pip install -r requirements.txt
+   ```
+   *(Hoặc cài trực tiếp: `pip install ultralytics opencv-python pyyaml numpy`)*
+
+---
+
+## 2. Tối ưu hiệu suất theo Card đồ họa
+
+Tùy thuộc vào phần cứng máy tính đang sử dụng, bạn hãy cấu hình theo một trong hai hướng dẫn dưới đây để đạt tốc độ khung hình (FPS) cao nhất:
+
+### Phương án A: Máy dùng Card tích hợp Intel (Intel Iris Xe / UHD)
+Sử dụng **OpenVINO** của Intel giúp khai thác nhân đồ họa tích hợp (FP16) và tăng tốc độ xử lý gấp 2–4 lần so với chạy PyTorch thuần trên CPU:
+
+1. **Cài đặt thư viện OpenVINO:**
+   ```powershell
+   pip install openvino
+   ```
+
+2. **Xuất các model sang định dạng OpenVINO (độ phân giải `416`):**
+   ```powershell
+   yolo export model=models/best.pt format=openvino imgsz=416 half=True
+   yolo export model=yolov8n-seg.pt format=openvino imgsz=416 half=True
+   ```
+
+3. **Cập nhật file `config.yaml`:**
+   Trỏ đường dẫn sang 2 thư mục vừa tạo và tắt `grabcut` để giảm tải cho CPU:
+   ```yaml
+   model:
+     weights:
+       - yolov8n-seg_openvino_model
+       - models/best_openvino_model
+     conf: 0.35
+     imgsz: 416
+     device: "intel:gpu"   # Đổi thành "" nếu driver Intel đời cũ báo lỗi
+
+   measure:
+     refine: none
+     smooth_alpha: 0.8
+   ```
+
+---
+
+### Phương án B: Máy dùng Card đồ họa rời NVIDIA (CUDA)
+Tận dụng nhân CUDA giúp chạy mượt ở độ phân giải cao (`640`), bật được tách viền `grabcut` và tăng tốc quá trình huấn luyện model:
+
+1. **Kiểm tra và cài đặt PyTorch bản hỗ trợ CUDA:**
+   ```powershell
+   python -c "import torch; print(torch.cuda.is_available())"
+   ```
+   * Nếu kết quả trả về `False`, hãy chạy 2 lệnh sau để cài bản PyTorch có CUDA:
+     ```powershell
+     pip uninstall -y torch torchvision
+     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+     ```
+
+2. **Cập nhật file `config.yaml`:**
+   ```yaml
+   model:
+     weights:
+       - yolov8n-seg.pt
+       - models/best.pt
+     conf: 0.40
+     imgsz: 640
+     device: 0
+
+   measure:
+     refine: grabcut
+     smooth_alpha: 0.7
+   ```
+
+---
+
+## 3. Hướng dẫn sử dụng ứng dụng đo
+
+1. **Chuẩn bị thẻ ArUco Marker:**
+   * Chạy `python generate_marker.py` (hoặc dùng ảnh marker có sẵn) để in thẻ ra giấy.
+   * Dùng thước đo chính xác chiều dài cạnh ô vuông đen (tính bằng `cm`) và điền vào mục `scale.marker_size_cm` trong `config.yaml`.
+
+2. **Khởi động chương trình:**
+   ```powershell
+   python measure_app.py
+   ```
+
+3. **Thao tác đo & Phím tắt:**
+   * Đưa thẻ ArUco vào vùng nhìn của camera cho đến khi góc trên bên trái hiện chữ màu xanh **`Scale: ArUco XX.X px/cm`**, sau đó có thể cất thẻ đi và đặt vật thể vào đo *(lưu ý giữ nguyên độ cao và góc nghiêng camera)*.
+   * **`C`**: Hiệu chuẩn thủ công — click 2 điểm trên một vật đã biết chiều dài trên màn hình, sau đó nhập số `cm` thực tế vào Terminal.
+   * **`R`**: Xóa tỉ lệ hiệu chuẩn hiện tại (reset cả ArUco và thủ công) để đo lại từ đầu.
+   * **`S`**: Chụp ảnh màn hình kèm bảng số đo và lưu vào thư mục `snapshots/`.
+   * **`Q`** / **`ESC`** / nút **`X`**: Thoát ứng dụng.
+
+---
+
+## 4. Tự huấn luyện thêm vật thể mới (Tùy chọn)
+
+Nếu muốn ứng dụng nhận diện thêm các vật thể riêng:
+1. **Thu thập ảnh:** Chạy `python capture_dataset.py` và bấm phím chụp nhiều góc độ vật thể.
+2. **Gán nhãn:** Mở `labelme`, vẽ khung bao (`Rectangle`) quanh vật thể, lưu file `.json` vào `dataset/labeled` và chuyển đổi sang định dạng YOLO:
+   ```powershell
+   labelme2yolo --json_dir dataset/labeled --val_size 0.2 --output_format bbox
+   ```
+3. **Huấn luyện mô hình:**
+   * Trên CPU: `python train.py --model yolov8n.pt --epochs 50`
+   * Trên card NVIDIA: `python train.py --model yolov8n.pt --epochs 50 --device 0`
+4. **Cập nhật model:** Chép file `runs/detect/size_model/weights/best.pt` vào thư mục `models/best.pt`.
+
+---
+
+## 5. Cấu trúc thư mục
+
+```text
 object_size_measure/
-├── measure_app.py        # ỨNG DỤNG CHÍNH (thời gian thực)
-├── capture_dataset.py    # chụp ảnh huấn luyện từ webcam
-├── split_dataset.py      # chia train/val sau khi gán nhãn
-├── train.py              # huấn luyện YOLOv8
-├── generate_marker.py    # tạo marker ArUco để in
-├── config.yaml           # cấu hình
-├── dataset/data.yaml     # khai báo lớp cho huấn luyện
-└── utils/                # scale.py (hiệu chuẩn), measure.py (đo, làm mượt)
+├── models/
+│   └── best.pt              # Trọng số model tự huấn luyện
+├── utils/
+│   ├── measure.py           # Xử lý contour, GrabCut, tính kích thước
+│   └── scale.py             # Nhận diện ArUco & hiệu chuẩn thủ công
+├── config.yaml              # Cấu hình camera, model, tỉ lệ marker
+├── measure_app.py           # Chương trình chính đo kích thước thời gian thực
+├── train.py                 # Script huấn luyện YOLOv8
+├── capture_dataset.py       # Script chụp ảnh tạo dữ liệu train
+├── generate_marker.py       # Script tạo ảnh thẻ ArUco Marker
+└── requirements.txt         # Danh sách thư viện Python
 ```
-
-## Cài đặt (PowerShell, Python 3.9-3.12)
-
-```powershell
-cd object_size_measure
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-macOS/Linux: `source .venv/bin/activate`. Chỉ cài `opencv-python`, đừng cài thêm `opencv-contrib-python`.
-
-## Bước 1 - Chạy thử ngay (không cần huấn luyện)
-
-```powershell
-python generate_marker.py      # tạo aruco_marker_0.png -> in ở tỉ lệ 100% (không "fit to page")
-```
-
-- Dùng thước **đo cạnh ô vuông đen** của marker đã in, sửa `scale.marker_size_cm` trong `config.yaml`.
-- Đặt tờ giấy có marker lên mặt bàn, rồi chạy:
-
-```powershell
-python measure_app.py
-```
-
-Model mặc định (COCO) nhận được điện thoại (`cell phone`), chai (`bottle`), cốc, sách, kéo...
-**Thước kẻ và bút không có trong COCO** -> cần Bước 2.
-
-Phím tắt: `Q` thoát | `C` hiệu chuẩn tay (click 2 điểm trên vật đã biết chiều dài, nhập cm vào
-terminal) | `R` xoá hiệu chuẩn tay | `S` lưu ảnh vào `snapshots/` và ghi `measurements.csv`.
-
-## Bước 2 - Huấn luyện nhận diện thước kẻ, bút và các vật khác
-
-**2.1 Chụp dữ liệu** (mỗi vật 100-200 ảnh; đổi góc, nền, ánh sáng, khoảng cách):
-
-```powershell
-python capture_dataset.py --label ruler
-python capture_dataset.py --label pen
-python capture_dataset.py --label cell_phone
-python capture_dataset.py --label bottle
-```
-
-**2.2 Gán nhãn** (bắt buộc làm bằng tay, dùng công cụ có sẵn):
-- Khuyến nghị: [Roboflow](https://roboflow.com) hoặc CVAT, vẽ **polygon** quanh vật -> xuất định dạng
-  *YOLOv8 Segmentation*. Đo chính xác hơn.
-- Nhanh hơn: vẽ **hộp bao** (labelImg, Roboflow) -> xuất *YOLOv8*, rồi huấn luyện với `--model yolov8n.pt`.
-  Lúc chạy, app sẽ dùng GrabCut để tách vật trong hộp.
-
-**2.3 Chia dữ liệu** (bỏ qua nếu Roboflow đã chia sẵn train/valid; khi đó chỉnh đường dẫn trong `dataset/data.yaml`):
-
-```powershell
-python split_dataset.py --src dataset/labeled --dst dataset --val 0.2
-```
-
-Sửa `dataset/data.yaml` cho đúng tên và thứ tự lớp.
-
-**2.4 Huấn luyện:**
-
-```powershell
-python train.py                   # nhãn polygon (seg)
-python train.py --model yolov8n.pt   # nhãn hộp bao
-```
-
-CPU huấn luyện được nhưng chậm; có GPU NVIDIA thì thêm `--device 0`. Khi xong, đặt
-`model.weights` trong `config.yaml` thành đường dẫn `best.pt` được in ra (ví dụ
-`runs/segment/size_model/weights/best.pt`), rồi chạy lại `python measure_app.py`.
-
-## Độ chính xác - cần biết
-
-Phép đo chỉ đúng khi:
-- Vật nằm **phẳng, cùng mặt phẳng với marker** (cùng mặt bàn). Vật cao/dày hoặc ở xa mặt phẳng marker
-  sẽ bị đo sai (vật gần camera hơn trông to hơn). Chai nước đứng thẳng chỉ đo được "bề ngang nhìn thấy",
-  còn chiều cao sẽ sai; nên đặt nằm ngang để đo chiều dài.
-- Camera nhìn **vuông góc** xuống mặt bàn (ví dụ kê laptop/màn hình cho camera hướng xuống, hoặc
-  đặt vật ở giữa khung hình). Góc nghiêng làm méo tỉ lệ.
-- Marker rõ nét, không bị chói/nhàu, và đã nhập **đúng** `marker_size_cm`.
-
-Với điều kiện tốt, sai số thường vào khoảng vài phần trăm; hãy tự kiểm tra bằng thước thật trước khi tin số liệu.
-Webcam laptop có méo ống kính nhẹ ở rìa khung hình -> đặt vật gần giữa khung hình.
-
-## Xử lý sự cố
-
-| Triệu chứng | Cách xử lý |
-|---|---|
-| Không mở được camera | Đổi `camera.index` (0/1/2), đóng ứng dụng khác đang dùng camera |
-| `module 'cv2' has no attribute 'aruco'` | `pip uninstall opencv-python opencv-contrib-python` rồi `pip install opencv-python>=4.8` |
-| Không thấy marker | Tăng ánh sáng, giữ viền trắng quanh marker, in to hơn (`--px`), cạnh thật >= 4 cm |
-| Số đo nhảy | Tăng `measure.smooth_alpha` (0.8-0.9); kiểm tra ánh sáng ổn định |
-| FPS thấp | Dùng `yolov8n`, giảm `model.imgsz` (416), đặt `measure.refine: none`, giảm `camera.width/height` |
-| Nhận nhầm / không nhận | Thêm ảnh huấn luyện đa dạng hơn, giảm `model.conf` hoặc huấn luyện thêm epoch |
-| Chữ trên cửa sổ không dấu | Giới hạn của `cv2.putText` (chỉ ASCII) |
